@@ -1,6 +1,6 @@
 from nicegui import ui
 
-from army import CATALOG, POINTS_FORMATS, Army
+from backend.army import CATALOG, POINTS_FORMATS, Army
 
 # web version of desktop/mainscreen.ui: chat on the left, army workspace on the right,
 # round Build Army button sitting on the divider about one third down.

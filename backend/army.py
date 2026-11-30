@@ -1,6 +1,6 @@
 from dataclasses import dataclass, field
 
-import db
+from backend import db
 
 #Game sizes
 POINTS_FORMATS = {

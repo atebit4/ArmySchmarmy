@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from nicegui import app as nicegui_app
 from nicegui import ui
 
-import pages  # noqa: F401  registers the NiceGUI pages
+import frontend.pages  # noqa: F401  registers the NiceGUI pages
 
 STATIC_DIR = Path(__file__).with_name("static")
 
