@@ -1,0 +1,51 @@
+# Shared appearance for the ArmySchmarmy interface.
+
+PAGE_CSS = """
+.nicegui-content { padding: 0; gap: 0; }
+.app-layout, .panel-content, .message-input {
+    background: #303436;
+}
+.app-layout {
+    min-height: 100vh; align-items: stretch; color: #ece8df;
+}
+.app-panel { gap: 6px; padding: 9px; align-items: stretch; }
+.panel-heading { min-height: 40px; align-items: center; }
+.panel-footer { min-height: 76px; }
+.app-panel.locked .q-btn,
+.app-panel.locked .q-field { filter: grayscale(1); opacity: 0.4; }
+.app-overlay { 
+    position: absolute;
+    inset: 0;
+    background-color: rgba(0, 0, 0, 0.9);
+    z-index: 5;
+    }
+.panel-content {
+    width: 100%; flex: 1 1 auto; min-height: 300px;
+    border-color: #777b79;
+}
+.app-panel .q-field__native, .app-panel .q-field__input { color: #ece8df; }
+.app-panel .q-field__native::placeholder { color: #bcb9af; opacity: 1; }
+.app-panel .q-field__control:before { border-color: #8a8f8f; }
+.chat-placeholder { color: #888; padding: 6px; }
+.chat-area .q-scrollarea__content { width: 100%; }
+.chat-bubble { width: 100%; }
+.chat-bubble .q-message-container { width: fit-content; max-width: 90%; }
+.chat-bubble .q-message-container--sent { margin-right: auto; }
+.chat-bubble .q-message-text {}
+.app-status { padding: 2px 9px; font-size: 12px; }
+.build-button {
+    position: relative; 
+    z-index: 10;
+    width: 120px; height: 120px; border-radius: 60px !important;
+    border: 3px solid #d5b879;
+    color: white; font-size: 16px; font-weight: bold; white-space: pre-line;
+}
+@media (min-width: 768px) {
+    .build-button { position: absolute; left: 50%; top: 33%; transform: translate(-50%, -50%); z-index: 10; }
+}
+"""
+
+
+def set_button_red(button):
+    # Apply the shared button color so controls have a consistent appearance.
+    button.style("background-color: #420D09 !important; color: white !important")
