@@ -27,7 +27,7 @@ PAGE_CSS = """
 .app-panel .q-field__native::placeholder { color: #bcb9af; opacity: 1; }
 .app-panel .q-field__control:before { border-color: #8a8f8f; }
 .chat-placeholder { color: #888; padding: 6px; }
-.chat-area .q-scrollarea__content { width: 100%; }
+.chat-area .q-scrollarea__content { width: 100%; padding: 0; gap: 0; }
 .chat-bubble { max-width: 100%; min-width: 4rem; }
 .chat-bubble .q-message-text { overflow-wrap: anywhere; }
 .chat-bubble .q-message-text--received { color: #420D09; }
