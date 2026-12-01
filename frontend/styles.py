@@ -28,8 +28,11 @@ PAGE_CSS = """
 .app-panel .q-field__control:before { border-color: #8a8f8f; }
 .chat-placeholder { color: #888; padding: 6px; }
 .chat-area .q-scrollarea__content { width: 100%; }
-.chat-bubble { max-width: 80%; min-width: 4rem; }
+.chat-bubble { max-width: 100%; min-width: 4rem; }
 .chat-bubble .q-message-text { overflow-wrap: anywhere; }
+.chat-bubble .q-message-text--received { color: #420D09; }
+.chat-bubble .q-message-text-content--received { color: #fff; }
+.bg-battle-selected { background: #E0E0E0 !important; }
 .app-status { padding: 2px 9px; font-size: 12px; }
 .build-button {
     position: relative; 
@@ -47,3 +50,8 @@ PAGE_CSS = """
 def set_button_red(button):
     # Apply the shared button color so controls have a consistent appearance.
     button.style("background-color: #420D09 !important; color: white !important")
+
+
+def set_toggle_selected_grey(toggle):
+    # Override Quasar's selected color while preserving unselected buttons.
+    toggle.props("toggle-color=battle-selected toggle-text-color=black")

@@ -3,7 +3,7 @@
 from nicegui import ui
 
 from backend.army import CATALOG, POINTS_FORMATS
-from frontend.styles import set_button_red
+from frontend.styles import set_button_red, set_toggle_selected_grey
 
 
 class ArmyPanel:
@@ -19,7 +19,8 @@ class ArmyPanel:
                     {points: f"{points} ({name})" for points, name in POINTS_FORMATS.items()},
                     value=self.army.points_limit,
                     on_change=self.change_points_limit,
-                )
+                ).classes("battle-size-toggle")
+                set_toggle_selected_grey(self.points_toggle)
             self.army_area = ui.column().classes("panel-content border p-2")
             with ui.column().classes("w-full panel-footer"):
                 self.add_unit_button = ui.button("Add unit", on_click=self.open_add_unit_dialog).classes("w-full")

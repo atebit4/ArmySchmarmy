@@ -46,7 +46,7 @@ class ChatPanel:
         with self.history:
             alignment = "justify-end" if sent else "justify-start"
             with ui.row().classes(f"w-full {alignment}"):
-                ui.chat_message(text, name="You" if sent else "Army Assistant", sent=sent).classes("chat-bubble")
+                ui.chat_message(text, name="You" if sent else "Machine Spirit", sent=sent).classes("chat-bubble")
         self.scroll_area.scroll_to(percent=1.0)
 
     def send_message(self):
@@ -55,4 +55,5 @@ class ChatPanel:
         if message:
             self.add_message(message, sent=True)
             self.message_input.value = ""
+            self.add_message("I can help you build your army.", sent=False)
             ui.notify("AI chat is not connected yet.", position="bottom", timeout=5000)
