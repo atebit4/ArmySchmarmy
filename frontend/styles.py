@@ -28,10 +28,8 @@ PAGE_CSS = """
 .app-panel .q-field__control:before { border-color: #8a8f8f; }
 .chat-placeholder { color: #888; padding: 6px; }
 .chat-area .q-scrollarea__content { width: 100%; }
-.chat-bubble { width: 100%; }
-.chat-bubble .q-message-container { width: fit-content; max-width: 90%; }
-.chat-bubble .q-message-container--sent { margin-right: auto; }
-.chat-bubble .q-message-text {}
+.chat-bubble { max-width: 80%; min-width: 4rem; }
+.chat-bubble .q-message-text { overflow-wrap: anywhere; }
 .app-status { padding: 2px 9px; font-size: 12px; }
 .build-button {
     position: relative; 

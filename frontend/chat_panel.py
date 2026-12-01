@@ -44,7 +44,9 @@ class ChatPanel:
         # Keep outgoing and incoming messages on their respective sides.
         self.placeholder.visible = False
         with self.history:
-            ui.chat_message(text, name="You" if sent else "Army Assistant", sent=sent).classes("w-full chat-bubble")
+            alignment = "justify-end" if sent else "justify-start"
+            with ui.row().classes(f"w-full {alignment}"):
+                ui.chat_message(text, name="You" if sent else "Army Assistant", sent=sent).classes("chat-bubble")
         self.scroll_area.scroll_to(percent=1.0)
 
     def send_message(self):
