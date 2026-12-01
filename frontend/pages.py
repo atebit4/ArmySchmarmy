@@ -5,6 +5,7 @@ from nicegui import ui
 from backend.army import Army
 from frontend.army_panel import ArmyPanel
 from frontend.chat_panel import ChatPanel
+from frontend.decorations import add_decorations
 from frontend.styles import PAGE_CSS, set_button_red
 
 
@@ -17,12 +18,14 @@ def index():
     def start_app():
         # Unlock both panels together when the user starts the app.
         overlay.visible = False
+        wires.classes(remove="wire-locked")
         chat.unlock()
         workspace.unlock()
         build_button.visible = False
         ui.notify("Ready to build your army.", position="bottom", timeout=5000)
 
     with ui.element("div").classes("relative w-full flex flex-col md:flex-row app-layout"):
+        wires = add_decorations()
         chat = ChatPanel()
         build_button = ui.button("Build\nArmy", on_click=start_app).classes(
             "build-button self-center"

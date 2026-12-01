@@ -17,8 +17,8 @@ class ChatPanel:
                     "font-size: 1.2rem; font-weight: bold;"
                 ).classes("translate-x-1")
             with ui.scroll_area().classes("panel-content border chat-area") as self.scroll_area:
-                self.history = ui.column().classes("w-full")
                 self.placeholder = ui.label("Chat messages will appear here.").classes("chat-placeholder")
+                self.history = ui.column().classes("w-full")
             self.scroll_area.on("click", self.focus_input)
             with ui.row().classes("w-full no-wrap panel-footer"):
                 self.message_input = ui.input(placeholder="Describe your army...").classes("flex-1 message-input")
