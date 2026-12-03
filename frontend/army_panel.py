@@ -107,6 +107,15 @@ class ArmyPanel:
             return
         self.army_list.refresh()
 
+    def load_units(self, units, points_limit):
+        # Replace the army with a list built elsewhere (the Servitor); units must already be validated.
+        self.army.units.clear()
+        self.army.points_limit = points_limit
+        for unit_id, count in units.items():
+            self.army.add_unit(unit_id, count)
+        self.points_toggle.set_value(points_limit)
+        self.army_list.refresh()
+
     def remove_unit(self, unit_id):
         # Remove one unit through the model and refresh the displayed army.
         self.army.remove_unit(unit_id)

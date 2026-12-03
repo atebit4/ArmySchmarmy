@@ -26,7 +26,8 @@ def index():
 
     with ui.element("div").classes("relative w-full flex flex-col md:flex-row app-layout"):
         wires = add_decorations()
-        chat = ChatPanel()
+        # the workspace is created after the chat, so look it up when the Servitor finishes
+        chat = ChatPanel(army, on_list_built=lambda units, points: workspace.load_units(units, points))
         build_button = ui.button("Build\nArmy", on_click=start_app).classes(
             "build-button self-center"
         ).props("unelevated")

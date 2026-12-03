@@ -1,15 +1,23 @@
 # Chat controls and their behavior.
 
-from nicegui import ui
+import re
 
+from nicegui import run, ui
+
+from backend import servitor
 from frontend.styles import set_button_red
+
+# messages like "fix my list" or "improve this army" work on the list already in the Army Workshop
+IMPROVE_REQUEST = re.compile(r"\b(improve|fix|repair|optimi[sz]e|tweak|change)\b.*\b(list|army)\b", re.IGNORECASE)
 
 
 class ChatPanel:
     # Own the chat widgets so messaging stays separate from army editing.
 
-    def __init__(self):
+    def __init__(self, army, on_list_built):
         # Build a locked chat panel so it is ready when the page starts.
+        self.army = army
+        self.on_list_built = on_list_built
         self.is_unlocked = False
         with ui.column().classes("flex-1 min-w-0 app-panel locked") as self.panel:
             with ui.row().classes("w-full panel-heading"):
@@ -41,20 +49,74 @@ class ChatPanel:
         if self.is_unlocked:
             self.message_input.run_method("focus")
 
-    def add_message(self, text, *, sent):
+    def add_message(self, text, *, sent, markdown=False):
         # Keep outgoing and incoming messages on their respective sides.
         self.placeholder.visible = False
         with self.history:
             alignment = "justify-end" if sent else "justify-start"
             with ui.row().classes(f"w-full {alignment}"):
-                ui.chat_message(text, name="You" if sent else "Machine Spirit", sent=sent).classes("chat-bubble")
+                name = "You" if sent else "Machine Spirit"
+                if markdown:
+                    with ui.chat_message(name=name, sent=sent).classes("chat-bubble") as message:
+                        ui.markdown(text)
+                else:
+                    message = ui.chat_message(text, name=name, sent=sent).classes("chat-bubble")
         self.scroll_area.scroll_to(percent=1.0)
+        # long markdown replies finish laying out after the first scroll, so scroll again once they have
+        ui.timer(0.3, lambda: self.scroll_area.scroll_to(percent=1.0), once=True)
+        return message
 
-    def send_message(self):
-        # Display a submitted message so the user can see the conversation.
+    def set_busy(self, busy):
+        # Block new requests while the Servitor works; the LLM handles one request at a time.
+        self.message_input.set_enabled(not busy)
+        self.send_button.set_enabled(not busy)
+
+    async def send_message(self):
+        # Send the request to the Servitor without freezing the page, then show its list.
         message = self.message_input.value.strip()
-        if message:
-            self.add_message(message, sent=True)
-            self.message_input.value = ""
-            self.add_message("I can help you build your army.", sent=False)
-            ui.notify("AI chat is not connected yet.", position="bottom", timeout=5000)
+        if not message or not self.send_button.enabled:
+            return
+        self.add_message(message, sent=True)
+        self.message_input.value = ""
+        self.set_busy(True)
+        improving = bool(self.army.units) and IMPROVE_REQUEST.search(message)
+        thinking = self.add_message("Consulting the datasheets...", sent=False)
+        try:
+            if improving:
+                result = await run.io_bound(servitor.improve_list, dict(self.army.units), self.army.points_limit,
+                                            message)
+            else:
+                result = await run.io_bound(servitor.build_list, message)
+        except servitor.ServitorError as error:
+            thinking.delete()
+            self.add_message(f"The Machine Spirit is silent: {error}", sent=False)
+            ui.notify("The AI assistant is offline; you can still build by hand.", position="bottom", timeout=5000)
+            return
+        finally:
+            self.set_busy(False)
+        thinking.delete()
+        self.add_message(self.format_result(result), sent=False, markdown=True)
+        if result.is_legal:
+            self.on_list_built(result.units, result.preferences["points_limit"])
+            ui.notify("The list has been loaded into the Army Workshop.", position="bottom", timeout=5000)
+        self.message_input.run_method("focus")
+
+    @staticmethod
+    def format_result(result):
+        # Show the list with a grounded reason per unit, and the validator's verdict rather than the LLM's.
+        prefs = result.preferences
+        lines = [f"**{prefs['faction']}, {prefs['points_limit']} points** ({prefs['play_style']})", ""]
+        for pick in result.picks:
+            name = f"[{pick.name}]({pick.source})" if pick.source else pick.name
+            lines.append(f"- **{pick.count} x {name}** ({pick.points} pts): {pick.reason}")
+        lines += ["", result.summary, "", f"**Total: {result.total_points}/{prefs['points_limit']} points**", ""]
+        if result.is_legal:
+            repairs = result.attempts - 1
+            lines.append("Legal list" + (f" after {repairs} revision{'s' * (repairs > 1)}." if repairs else "."))
+        else:
+            lines += ["I could not make this list legal:", ""] + [f"- {error}" for error in result.errors]
+        if result.auto_fixed:
+            lines += ["", "Some units were dropped automatically to satisfy the rules."]
+        if result.warnings:
+            lines += [""] + [f"- {warning}" for warning in result.warnings]
+        return "\n".join(lines)

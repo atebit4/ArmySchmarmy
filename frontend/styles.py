@@ -32,6 +32,7 @@ PAGE_CSS = """
 .chat-bubble .q-message-text { overflow-wrap: anywhere; }
 .chat-bubble .q-message-text--received { color: #420D09; }
 .chat-bubble .q-message-text-content--received { color: #fff; }
+.chat-bubble .q-message-text-content--received a { color: #f2c46d; }
 .bg-battle-selected { background: #E0E0E0 !important; }
 .app-status { padding: 2px 9px; font-size: 12px; }
 .build-button {
