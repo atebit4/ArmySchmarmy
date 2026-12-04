@@ -9,12 +9,13 @@ Pipeline (project proposal, section B):
 
 Configuration (environment variables):
     OLLAMA_HOST      Ollama server, default http://localhost:11434 (read by the ollama client itself)
-    SERVITOR_MODEL   model name, default qwen3:8b
+    SERVITOR_MODEL   model name, default qwen3:14b
 
 Try it from the repo root:
     python -m backend.servitor "2000 points of World Eaters, I want to charge in fast with lots of melee"
 """
 
+import threading
 import difflib
 import json
 import os
@@ -23,37 +24,34 @@ from dataclasses import asdict, dataclass, field
 from typing import Literal
 
 import ollama
-from huggingface_hub import InferenceClient
 from pydantic import BaseModel, Field, create_model
 
 from backend import db
 from backend.army import CATALOG, POINTS_FORMATS, Army
 from backend.validator import validate
 
-MODEL = os.getenv("SERVITOR_MODEL", "qwen3:8b")
+MODEL = os.getenv("SERVITOR_MODEL", "qwen3:14b")
 MAX_ATTEMPTS = 4          # first draft plus up to three repairs
 CANDIDATE_UNITS = 20      # retrieved datasheets offered to the LLM
 MIN_CHARACTERS = 4        # make sure the candidates include enough Warlord options
 SNIPPET_WORDS = 90        # datasheet text shown per candidate
-OPTIONS = {"temperature": 0, "num_ctx": 16384}  # Ollama's default context is too small for the candidate list
+OPTIONS = {"temperature": 0, "num_ctx": 8192}  # Ollama's default context is too small for the candidate list
 
 FACTIONS = sorted({unit.faction for unit in CATALOG.values()})
-DEFAULT_POINTS = 2000
+DEFAULT_POINTS = 1000
 
 _client = ollama.Client(timeout=300)
 
 
 @dataclass(frozen=True)
 class ModelSettings:
-    # Keep a tab's provider settings separate; never include its token in repr.
-    provider: str = "ollama"
+    # Keep each tab's choice of Ollama model separate.
     model: str = MODEL
-    token: str = field(default="", repr=False)
 
 
 def _small_local_model(settings):
     # Use a smaller workload for the CPU-friendly model selected on the laptop.
-    return bool(settings and settings.provider == "ollama" and settings.model in {"qwen3:0.6b", "qwen3:1.7b"})
+    return bool(settings and settings.model in {"qwen3:0.6b", "qwen3:1.7b"})
 
 
 class ServitorError(RuntimeError):
@@ -111,43 +109,36 @@ class ServitorResult:
         return json.dumps(asdict(self), indent=2)
 
 
-def _chat(messages, schema, settings=None):
+class ServitorCancelled(Exception):
+    """Player pressed stop."""
+
+
+def _chat(messages, schema, settings=None, cancel:threading.Event | None = None):
     """Send messages to the LLM and parse its reply into schema (a pydantic model)."""
     settings = settings or ModelSettings()
+    options = {**OPTIONS, "num_ctx": 8192} if _small_local_model(settings) else OPTIONS
+    parts = []
     try:
-        if settings.provider == "huggingface":
-            if not settings.token or not settings.model:
-                raise ServitorError("Add a Hugging Face token and model in AI settings.")
-            client = InferenceClient(api_key=settings.token, timeout=300)
-            response = client.chat_completion(
-                model=settings.model, messages=messages, temperature=0,
-                response_format={"type": "json_schema", "json_schema": {
-                    "name": "servitor_response", "schema": schema.model_json_schema(), "strict": True,
-                }},
-            )
-            content = response.choices[0].message.content
-        elif settings.provider == "ollama":
-            options = {**OPTIONS, "num_ctx": 8192} if _small_local_model(settings) else OPTIONS
-            response = _client.chat(model=settings.model, messages=messages, format=schema.model_json_schema(),
-                                    options=options, think=False)
-            content = response.message.content
-        else:
-            raise ServitorError("Unknown AI provider.")
-    except ServitorError:
+        stream = _client.chat(model=settings.model, messages=messages, format=schema.model_json_schema(),
+                                options=options, think=False, stream=True)
+        for chunk in stream:
+            if cancel and cancel.is_set():
+                stream.close()
+                raise ServitorCancelled
+            parts.append(chunk.message.content)
+    except ServitorCancelled:
         raise
     except Exception:
-        # Provider exceptions can contain request details, so never expose them or the token.
-        raise ServitorError("The AI request failed. Check the provider, model, token, and connection; "
-                            "the model must support structured JSON output.") from None
+        raise ServitorError(f"The AI request to Ollama failed. Check that Ollama is running and that "
+                            f"'{settings.model}' has been pulled.") from None
     try:
-        return schema.model_validate_json(content)
+        return schema.model_validate_json("".join(parts))
     except ValueError as error:
         raise ServitorError(f"The LLM returned invalid JSON: {error}") from error
 
-
 # 1. extract
 
-def extract_preferences(request: str, settings=None) -> Preferences:
+def extract_preferences(request: str, settings=None, cancel=None) -> Preferences:
     return _chat([
         {"role": "system", "content":
             "You read Warhammer 40,000 army requests and extract the player's preferences as JSON. "
@@ -155,7 +146,7 @@ def extract_preferences(request: str, settings=None) -> Preferences:
             + ", ".join(f"{points} ({name})" for points, name in POINTS_FORMATS.items())
             + f". If no size is given use {DEFAULT_POINTS}. Only list owned_models the player actually names."},
         {"role": "user", "content": request},
-    ], Preferences, settings)
+    ], Preferences, settings, cancel)
 
 
 def guess_faction(play_style: str) -> str:
@@ -266,7 +257,7 @@ def _system_prompt(faction, points_limit, candidates, detachments, snippet_words
     )
 
 
-def _draft_loop(messages, schema, points_limit, faction, candidate_ids, settings=None):
+def _draft_loop(messages, schema, points_limit, faction, candidate_ids, settings=None, cancel=None):
     """Draft, validate and repair (or fill unspent points) until the list is legal and near the points limit.
 
     Returns (draft, units, validation, errors per attempt, auto_fixed) for the best legal draft, i.e. the one that
@@ -274,7 +265,9 @@ def _draft_loop(messages, schema, points_limit, faction, candidate_ids, settings
     history, best, last = [], None, None
     max_attempts = 2 if _small_local_model(settings) else MAX_ATTEMPTS
     for attempt in range(1, max_attempts + 1):
-        draft = _chat(messages, schema, settings)
+        if cancel and cancel.is_set():
+            raise ServitorCancelled
+        draft = _chat(messages, schema, settings, cancel)
         units = {}
         for entry in draft.units:  # merge repeated ids instead of letting the later one win
             units[entry.unit_id] = units.get(entry.unit_id, 0) + entry.count
@@ -358,10 +351,10 @@ def _result(request, preferences, draft, units, validation, history, auto_fixed,
                           list(candidates))
 
 
-def build_list(request: str, use_rag: bool = True, settings=None) -> ServitorResult:
+def build_list(request: str, use_rag: bool = True, settings=None, cancel=None) -> ServitorResult:
     """Build an army from a free-text request. use_rag=False is the evaluation baseline: the LLM sees the whole
     faction roster by name, points and keywords, but no retrieved datasheet text."""
-    preferences = extract_preferences(request, settings)
+    preferences = extract_preferences(request, settings, cancel)
     faction = (preferences.faction if preferences.faction in FACTIONS
                else guess_faction(f"{preferences.play_style}. {request}"))
     owned_ids = match_owned(preferences.owned_models, faction)
@@ -383,11 +376,12 @@ def build_list(request: str, use_rag: bool = True, settings=None) -> ServitorRes
         {"role": "user", "content": f"Request: {request}\nPreferences: {json.dumps(prefs)}{owned_note}"},
     ]
     draft, units, validation, history, auto_fixed = _draft_loop(
-        messages, _draft_schema(list(candidates)), preferences.points_limit, faction, list(candidates), settings)
+        messages, _draft_schema(list(candidates)), preferences.points_limit, faction, list(candidates), settings, cancel)
     return _result(request, prefs, draft, units, validation, history, auto_fixed, candidates)
 
 
-def improve_list(units: dict[str, int], points_limit: int, request: str = "", settings=None) -> ServitorResult:
+def improve_list(units: dict[str, int], points_limit: int, request: str = "", settings=None,
+                 cancel=None) -> ServitorResult:
     """Fix or improve an existing list (also used to evaluate error correction on deliberately illegal lists)."""
     known = [unit_id for unit_id in units if unit_id in CATALOG]
     if not known:
@@ -411,7 +405,7 @@ def improve_list(units: dict[str, int], points_limit: int, request: str = "", se
                                     "Return the improved full list, changing as little as needed."},
     ]
     draft, merged, validation, history, auto_fixed = _draft_loop(
-        messages, _draft_schema(list(candidates)), points_limit, faction, list(candidates), settings)
+        messages, _draft_schema(list(candidates)), points_limit, faction, list(candidates), settings, cancel)
     return _result(request, preferences.model_dump(), draft, merged, validation, history, auto_fixed, candidates)
 
 

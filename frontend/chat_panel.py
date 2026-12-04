@@ -1,6 +1,7 @@
 # Chat controls and their behavior.
 
 import re
+import threading
 
 from nicegui import run, ui
 
@@ -20,6 +21,8 @@ class ChatPanel:
         self.on_list_built = on_list_built
         self.is_unlocked = False
         self.model_settings = servitor.ModelSettings()
+        self.cancel_event = None  # set by the Stop button; a new one per request
+        self.busy = False
         with ui.column().classes("flex-1 min-w-0 app-panel locked") as self.panel:
             with ui.row().classes("w-full panel-heading"):
                 ui.label("Army Assistant").style(
@@ -35,42 +38,27 @@ class ChatPanel:
                 self.message_input = ui.input(placeholder="Describe your army...").classes("flex-1 message-input")
                 self.message_input.disable()
                 self.message_input.on("keydown.enter", self.send_message)
-                self.send_button = ui.button("Send", on_click=self.send_message)
+                self.send_button = ui.button("Send", on_click=self.send_or_stop)
                 set_button_red(self.send_button)
                 self.send_button.disable()
         self.create_settings_dialog()
 
     def create_settings_dialog(self):
-        # Keep provider credentials in this page session instead of project files.
+        # Let each page session choose which Ollama model the Servitor uses.
         with ui.dialog() as self.settings_dialog, ui.card().classes("min-w-[320px]"):
             ui.label("AI settings").classes("text-lg")
-            self.provider_input = ui.select(
-                {"ollama": "Ollama (local)", "huggingface": "Hugging Face (hosted)"},
-                value="ollama", label="Provider", on_change=self.change_provider,
-            ).classes("w-full")
-            self.model_input = ui.input(label="Model", value=servitor.MODEL).classes("w-full")
-            self.token_input = ui.input(
-                label="Hugging Face token", password=True, password_toggle_button=True,
-            ).classes("w-full")
-            ui.label("Token stays in this session and is cleared on reload. Hosted requests send your prompt and relevant rules to the provider and may incur charges.").classes("text-xs")
+            self.model_input = ui.input(label="Ollama model", value=servitor.MODEL).classes("w-full")
             with ui.row().classes("w-full justify-end"):
                 ui.button("Cancel", on_click=self.settings_dialog.close).props("flat")
                 ui.button("Save", on_click=self.save_settings)
 
-    def change_provider(self, event):
-        # Ollama names and Hugging Face model IDs use different formats.
-        self.model_input.set_value(servitor.MODEL if event.value == "ollama" else "")
-
     def save_settings(self):
-        # Validate and snapshot the chosen provider for subsequent requests.
-        provider = self.provider_input.value
+        # Snapshot the chosen model for subsequent requests.
         model = (self.model_input.value or "").strip()
-        token = (self.token_input.value or "").strip() or self.model_settings.token
-        if not model or (provider == "huggingface" and not token):
-            ui.notify("Enter a model and, for Hugging Face, a token.", position="bottom", timeout=5000)
+        if not model:
+            ui.notify("Enter an Ollama model name.", position="bottom", timeout=5000)
             return
-        self.model_settings = servitor.ModelSettings(provider=provider, model=model, token=token)
-        self.token_input.set_value("")
+        self.model_settings = servitor.ModelSettings(model=model)
         self.settings_dialog.close()
         ui.notify("AI settings saved for this session.", position="bottom", timeout=5000)
 
@@ -104,26 +92,48 @@ class ChatPanel:
         return message
 
     def set_busy(self, busy):
-        # Block new requests while the Servitor works; the LLM handles one request at a time.
+        # Block new requests while the Servitor works and turn Send into Stop; the LLM handles one request at a time.
+        self.busy = busy
         self.message_input.set_enabled(not busy)
-        self.send_button.set_enabled(not busy)
+        self.send_button.set_text("Stop" if busy else "Send")
+        self.send_button.enable()
+
+    async def send_or_stop(self):
+        # The footer button sends a message, or stops the Servitor while it is working.
+        if self.busy:
+            self.stop_generation()
+        else:
+            await self.send_message()
+
+    def stop_generation(self):
+        # Ask the Servitor thread to stop; it checks the event between tokens and before each draft.
+        if self.cancel_event:
+            self.cancel_event.set()
+            self.send_button.disable()  # ignore repeat clicks until the thread has stopped
 
     async def send_message(self):
         # Send the request to the Servitor without freezing the page, then show its list.
         message = self.message_input.value.strip()
-        if not message or not self.send_button.enabled:
+        if not message or self.busy:
             return
         self.add_message(message, sent=True)
         self.message_input.value = ""
         self.set_busy(True)
+        self.cancel_event = threading.Event()
         improving = bool(self.army.units) and IMPROVE_REQUEST.search(message)
         thinking = self.add_message("Consulting the datasheets...", sent=False)
         try:
             if improving:
                 result = await run.io_bound(servitor.improve_list, dict(self.army.units), self.army.points_limit,
-                                            message, settings=self.model_settings)
+                                            message, settings=self.model_settings, cancel=self.cancel_event)
             else:
-                result = await run.io_bound(servitor.build_list, message, settings=self.model_settings)
+                result = await run.io_bound(servitor.build_list, message, settings=self.model_settings,
+                                            cancel=self.cancel_event)
+        except servitor.ServitorCancelled:
+            # nothing is loaded into the Workshop for a stopped request
+            thinking.delete()
+            self.add_message("Stopped.", sent=False)
+            return
         except servitor.ServitorError as error:
             thinking.delete()
             self.add_message(f"The Machine Spirit is silent: {error}", sent=False)

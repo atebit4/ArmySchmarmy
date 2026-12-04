@@ -40,7 +40,8 @@ def embedding_model():
     # imported lazily: loading torch takes seconds and only the Servitor needs it
     from sentence_transformers import SentenceTransformer
     name = connect().execute("SELECT value FROM meta WHERE key = 'embedding_model'").fetchone()[0]
-    return SentenceTransformer(name, device="cpu")
+    # local only: the model is downloaded by build_db.py (and the Dockerfile), so skip the Hub check on startup
+    return SentenceTransformer(name, device="cpu", local_files_only=True)
 
 
 def search(query, faction=None, kinds=None, limit=8):

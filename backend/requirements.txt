@@ -4,4 +4,3 @@ nicegui==4.1.0
 sentence-transformers==6.3.0
 sqlite-vec==0.1.9
 ollama==0.6.4
-huggingface-hub>=0.31,<3
