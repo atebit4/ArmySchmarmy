@@ -19,11 +19,13 @@ class ChatPanel:
         self.army = army
         self.on_list_built = on_list_built
         self.is_unlocked = False
+        self.model_settings = servitor.ModelSettings()
         with ui.column().classes("flex-1 min-w-0 app-panel locked") as self.panel:
             with ui.row().classes("w-full panel-heading"):
                 ui.label("Army Assistant").style(
                     "font-size: 1.2rem; font-weight: bold;"
                 ).classes("translate-x-1")
+                ui.button("AI settings", on_click=lambda: self.settings_dialog.open()).props("flat dense")
             with ui.scroll_area().classes("panel-content border chat-area") as self.scroll_area:
                 with ui.column().classes("w-full p-2"):
                     self.placeholder = ui.label("Chat messages will appear here.").classes("chat-placeholder")
@@ -36,6 +38,41 @@ class ChatPanel:
                 self.send_button = ui.button("Send", on_click=self.send_message)
                 set_button_red(self.send_button)
                 self.send_button.disable()
+        self.create_settings_dialog()
+
+    def create_settings_dialog(self):
+        # Keep provider credentials in this page session instead of project files.
+        with ui.dialog() as self.settings_dialog, ui.card().classes("min-w-[320px]"):
+            ui.label("AI settings").classes("text-lg")
+            self.provider_input = ui.select(
+                {"ollama": "Ollama (local)", "huggingface": "Hugging Face (hosted)"},
+                value="ollama", label="Provider", on_change=self.change_provider,
+            ).classes("w-full")
+            self.model_input = ui.input(label="Model", value=servitor.MODEL).classes("w-full")
+            self.token_input = ui.input(
+                label="Hugging Face token", password=True, password_toggle_button=True,
+            ).classes("w-full")
+            ui.label("Token stays in this session and is cleared on reload. Hosted requests send your prompt and relevant rules to the provider and may incur charges.").classes("text-xs")
+            with ui.row().classes("w-full justify-end"):
+                ui.button("Cancel", on_click=self.settings_dialog.close).props("flat")
+                ui.button("Save", on_click=self.save_settings)
+
+    def change_provider(self, event):
+        # Ollama names and Hugging Face model IDs use different formats.
+        self.model_input.set_value(servitor.MODEL if event.value == "ollama" else "")
+
+    def save_settings(self):
+        # Validate and snapshot the chosen provider for subsequent requests.
+        provider = self.provider_input.value
+        model = (self.model_input.value or "").strip()
+        token = (self.token_input.value or "").strip() or self.model_settings.token
+        if not model or (provider == "huggingface" and not token):
+            ui.notify("Enter a model and, for Hugging Face, a token.", position="bottom", timeout=5000)
+            return
+        self.model_settings = servitor.ModelSettings(provider=provider, model=model, token=token)
+        self.token_input.set_value("")
+        self.settings_dialog.close()
+        ui.notify("AI settings saved for this session.", position="bottom", timeout=5000)
 
     def unlock(self):
         # Enable chat controls when the page's start button is pressed.
@@ -84,9 +121,9 @@ class ChatPanel:
         try:
             if improving:
                 result = await run.io_bound(servitor.improve_list, dict(self.army.units), self.army.points_limit,
-                                            message)
+                                            message, settings=self.model_settings)
             else:
-                result = await run.io_bound(servitor.build_list, message)
+                result = await run.io_bound(servitor.build_list, message, settings=self.model_settings)
         except servitor.ServitorError as error:
             thinking.delete()
             self.add_message(f"The Machine Spirit is silent: {error}", sent=False)

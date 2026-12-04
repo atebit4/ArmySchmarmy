@@ -23,6 +23,7 @@ from dataclasses import asdict, dataclass, field
 from typing import Literal
 
 import ollama
+from huggingface_hub import InferenceClient
 from pydantic import BaseModel, Field, create_model
 
 from backend import db
@@ -40,6 +41,19 @@ FACTIONS = sorted({unit.faction for unit in CATALOG.values()})
 DEFAULT_POINTS = 2000
 
 _client = ollama.Client(timeout=300)
+
+
+@dataclass(frozen=True)
+class ModelSettings:
+    # Keep a tab's provider settings separate; never include its token in repr.
+    provider: str = "ollama"
+    model: str = MODEL
+    token: str = field(default="", repr=False)
+
+
+def _small_local_model(settings):
+    # Use a smaller workload for the CPU-friendly model selected on the laptop.
+    return bool(settings and settings.provider == "ollama" and settings.model in {"qwen3:0.6b", "qwen3:1.7b"})
 
 
 class ServitorError(RuntimeError):
@@ -97,22 +111,43 @@ class ServitorResult:
         return json.dumps(asdict(self), indent=2)
 
 
-def _chat(messages, schema):
+def _chat(messages, schema, settings=None):
     """Send messages to the LLM and parse its reply into schema (a pydantic model)."""
+    settings = settings or ModelSettings()
     try:
-        response = _client.chat(model=MODEL, messages=messages, format=schema.model_json_schema(),
-                                options=OPTIONS, think=False)
-    except (ollama.ResponseError, ConnectionError, OSError) as error:
-        raise ServitorError(f"The Servitor's LLM ({MODEL}) is unreachable: {error}") from error
+        if settings.provider == "huggingface":
+            if not settings.token or not settings.model:
+                raise ServitorError("Add a Hugging Face token and model in AI settings.")
+            client = InferenceClient(api_key=settings.token, timeout=300)
+            response = client.chat_completion(
+                model=settings.model, messages=messages, temperature=0,
+                response_format={"type": "json_schema", "json_schema": {
+                    "name": "servitor_response", "schema": schema.model_json_schema(), "strict": True,
+                }},
+            )
+            content = response.choices[0].message.content
+        elif settings.provider == "ollama":
+            options = {**OPTIONS, "num_ctx": 8192} if _small_local_model(settings) else OPTIONS
+            response = _client.chat(model=settings.model, messages=messages, format=schema.model_json_schema(),
+                                    options=options, think=False)
+            content = response.message.content
+        else:
+            raise ServitorError("Unknown AI provider.")
+    except ServitorError:
+        raise
+    except Exception:
+        # Provider exceptions can contain request details, so never expose them or the token.
+        raise ServitorError("The AI request failed. Check the provider, model, token, and connection; "
+                            "the model must support structured JSON output.") from None
     try:
-        return schema.model_validate_json(response.message.content)
+        return schema.model_validate_json(content)
     except ValueError as error:
         raise ServitorError(f"The LLM returned invalid JSON: {error}") from error
 
 
 # 1. extract
 
-def extract_preferences(request: str) -> Preferences:
+def extract_preferences(request: str, settings=None) -> Preferences:
     return _chat([
         {"role": "system", "content":
             "You read Warhammer 40,000 army requests and extract the player's preferences as JSON. "
@@ -120,7 +155,7 @@ def extract_preferences(request: str) -> Preferences:
             + ", ".join(f"{points} ({name})" for points, name in POINTS_FORMATS.items())
             + f". If no size is given use {DEFAULT_POINTS}. Only list owned_models the player actually names."},
         {"role": "user", "content": request},
-    ], Preferences)
+    ], Preferences, settings)
 
 
 def guess_faction(play_style: str) -> str:
@@ -149,7 +184,7 @@ def match_owned(names: list[str], faction: str) -> list[str]:
     return ids
 
 
-def retrieve_candidates(query: str, faction: str, owned_ids: list[str]) -> dict[str, dict]:
+def retrieve_candidates(query: str, faction: str, owned_ids: list[str], limit=CANDIDATE_UNITS) -> dict[str, dict]:
     """Return {unit_id: best matching datasheet chunk}, owned models first, then the datasheets closest to query."""
     candidates = {}
 
@@ -166,8 +201,8 @@ def retrieve_candidates(query: str, faction: str, owned_ids: list[str]) -> dict[
 
     for unit_id in owned_ids:
         candidates[unit_id] = _best_chunk(unit_id, query)
-    add(db.search(query, faction=faction, kinds=["datasheet"], limit=CANDIDATE_UNITS * 3),
-        limit=CANDIDATE_UNITS + len(owned_ids))
+    add(db.search(query, faction=faction, kinds=["datasheet"], limit=limit * 3),
+        limit=limit + len(owned_ids))
     characters = sum("CHARACTER" in CATALOG[unit_id].keywords for unit_id in candidates)
     if characters < MIN_CHARACTERS:
         add(db.search(f"{query} leader character warlord", faction=faction,
@@ -202,19 +237,19 @@ def _draft_schema(candidate_ids):
                                                          "do not state point totals")))
 
 
-def _candidate_block(candidates, points_limit):
+def _candidate_block(candidates, points_limit, snippet_words=SNIPPET_WORDS):
     army = Army(points_limit=points_limit)
     lines = []
     for unit_id, chunk in candidates.items():
         unit = CATALOG[unit_id]
         keywords = ", ".join(sorted(unit.keywords))
-        snippet = " ".join(chunk["text"].split()[:SNIPPET_WORDS])
+        snippet = " ".join(chunk["text"].split()[:snippet_words])
         lines.append(f"- id: {unit_id} | {unit.name} | {unit.points} pts each | max {army.unit_limit(unit)} "
                      f"copies | keywords: {keywords}\n  datasheet: {snippet}")
     return "\n".join(lines)
 
 
-def _system_prompt(faction, points_limit, candidates, detachments):
+def _system_prompt(faction, points_limit, candidates, detachments, snippet_words=SNIPPET_WORDS):
     detachment_text = "\n".join(f"- {chunk['name']}: {' '.join(chunk['text'].split()[:80])}"
                                 for chunk in detachments) or "(none retrieved)"
     return (
@@ -226,19 +261,20 @@ def _system_prompt(faction, points_limit, candidates, detachments):
         "- Do not exceed a unit's 'max copies'. List each unit id once and use count for copies.\n"
         "- Include at least one CHARACTER unit to be the Warlord.\n"
         "- Each reason must be grounded in that unit's datasheet text or keywords below; do not invent abilities.\n\n"
-        f"CANDIDATES:\n{_candidate_block(candidates, points_limit)}\n\n"
+        f"CANDIDATES:\n{_candidate_block(candidates, points_limit, snippet_words)}\n\n"
         f"DETACHMENTS that may suit the request:\n{detachment_text}"
     )
 
 
-def _draft_loop(messages, schema, points_limit, faction, candidate_ids):
+def _draft_loop(messages, schema, points_limit, faction, candidate_ids, settings=None):
     """Draft, validate and repair (or fill unspent points) until the list is legal and near the points limit.
 
     Returns (draft, units, validation, errors per attempt, auto_fixed) for the best legal draft, i.e. the one that
     spends the most points. If no draft was legal, the last one is trimmed in code and auto_fixed is True."""
     history, best, last = [], None, None
-    for attempt in range(1, MAX_ATTEMPTS + 1):
-        draft = _chat(messages, schema)
+    max_attempts = 2 if _small_local_model(settings) else MAX_ATTEMPTS
+    for attempt in range(1, max_attempts + 1):
+        draft = _chat(messages, schema, settings)
         units = {}
         for entry in draft.units:  # merge repeated ids instead of letting the later one win
             units[entry.unit_id] = units.get(entry.unit_id, 0) + entry.count
@@ -247,7 +283,7 @@ def _draft_loop(messages, schema, points_limit, faction, candidate_ids):
         last = (draft, units, result)
         if result.is_legal and (best is None or result.total_points > best[2].total_points):
             best = last
-        if (result.is_legal and not result.warnings) or attempt == MAX_ATTEMPTS:
+        if (result.is_legal and not result.warnings) or attempt == max_attempts:
             break
         feedback = (_repair_prompt(units, result, points_limit) if result.errors
                     else _fill_prompt(units, result, points_limit, candidate_ids))
@@ -322,17 +358,17 @@ def _result(request, preferences, draft, units, validation, history, auto_fixed,
                           list(candidates))
 
 
-def build_list(request: str, use_rag: bool = True) -> ServitorResult:
+def build_list(request: str, use_rag: bool = True, settings=None) -> ServitorResult:
     """Build an army from a free-text request. use_rag=False is the evaluation baseline: the LLM sees the whole
     faction roster by name, points and keywords, but no retrieved datasheet text."""
-    preferences = extract_preferences(request)
+    preferences = extract_preferences(request, settings)
     faction = (preferences.faction if preferences.faction in FACTIONS
                else guess_faction(f"{preferences.play_style}. {request}"))
     owned_ids = match_owned(preferences.owned_models, faction)
     if use_rag:
         # the extracted play style can drop details ("big daemons"), so search with the request as well
         query = f"{preferences.play_style}. {request}"
-        candidates = retrieve_candidates(query, faction, owned_ids)
+        candidates = retrieve_candidates(query, faction, owned_ids, limit=10 if _small_local_model(settings) else CANDIDATE_UNITS)
         detachments = retrieve_detachments(query, faction)
     else:
         candidates = {unit.id: {"unit_id": unit.id, "text": "", "source": ""}
@@ -342,15 +378,16 @@ def build_list(request: str, use_rag: bool = True) -> ServitorResult:
     owned_note = ("\nThe player owns these units; include them if they fit: "
                   + ", ".join(CATALOG[unit_id].name for unit_id in owned_ids)) if owned_ids else ""
     messages = [
-        {"role": "system", "content": _system_prompt(faction, preferences.points_limit, candidates, detachments)},
+        {"role": "system", "content": _system_prompt(faction, preferences.points_limit, candidates, detachments,
+                                                       45 if _small_local_model(settings) else SNIPPET_WORDS)},
         {"role": "user", "content": f"Request: {request}\nPreferences: {json.dumps(prefs)}{owned_note}"},
     ]
     draft, units, validation, history, auto_fixed = _draft_loop(
-        messages, _draft_schema(list(candidates)), preferences.points_limit, faction, list(candidates))
+        messages, _draft_schema(list(candidates)), preferences.points_limit, faction, list(candidates), settings)
     return _result(request, prefs, draft, units, validation, history, auto_fixed, candidates)
 
 
-def improve_list(units: dict[str, int], points_limit: int, request: str = "") -> ServitorResult:
+def improve_list(units: dict[str, int], points_limit: int, request: str = "", settings=None) -> ServitorResult:
     """Fix or improve an existing list (also used to evaluate error correction on deliberately illegal lists)."""
     known = [unit_id for unit_id in units if unit_id in CATALOG]
     if not known:
@@ -360,19 +397,21 @@ def improve_list(units: dict[str, int], points_limit: int, request: str = "") ->
     preferences = Preferences(faction=faction, points_limit=points_limit, play_style=play_style,
                               owned_models=[CATALOG[unit_id].name for unit_id in known])
     candidates = retrieve_candidates(play_style, faction, [unit_id for unit_id in known
-                                                            if CATALOG[unit_id].faction == faction])
+                                                            if CATALOG[unit_id].faction == faction],
+                                     limit=10 if _small_local_model(settings) else CANDIDATE_UNITS)
     validation = validate(units, points_limit, faction)
     problems = "\n".join(f"- {error}" for error in validation.errors + validation.warnings) or "- none"
     current = "\n".join(f"- {unit_id} x{count}" for unit_id, count in units.items())
     messages = [
         {"role": "system", "content": _system_prompt(faction, points_limit, candidates,
-                                                     retrieve_detachments(play_style, faction))},
+                                                     retrieve_detachments(play_style, faction),
+                                                     45 if _small_local_model(settings) else SNIPPET_WORDS)},
         {"role": "user", "content": f"Current list:\n{current}\nValidator findings:\n{problems}\n"
                                     f"Player request: {request or 'make this list legal and effective'}\n"
                                     "Return the improved full list, changing as little as needed."},
     ]
     draft, merged, validation, history, auto_fixed = _draft_loop(
-        messages, _draft_schema(list(candidates)), points_limit, faction, list(candidates))
+        messages, _draft_schema(list(candidates)), points_limit, faction, list(candidates), settings)
     return _result(request, preferences.model_dump(), draft, merged, validation, history, auto_fixed, candidates)
 
 
