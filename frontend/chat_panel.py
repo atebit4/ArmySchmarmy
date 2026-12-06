@@ -10,6 +10,9 @@ from frontend.styles import set_button_red
 
 # messages like "fix my list" or "improve this army" work on the list already in the Army Workshop
 IMPROVE_REQUEST = re.compile(r"\b(improve|fix|repair|optimi[sz]e|tweak|change)\b.*\b(list|army)\b", re.IGNORECASE)
+# messages like "rate my army" or "how good is this list" get a judgment of the Workshop's army with suggested changes
+REVIEW_REQUEST = re.compile(r"\b(review|rate|rating|judge|evaluate|assess|critique|grade)\b|\bhow (good|strong|bad)\b"
+                            r"|\bwhat do you think\b|\bthoughts on\b|\bopinion\b", re.IGNORECASE)
 
 
 class ChatPanel:
@@ -28,7 +31,7 @@ class ChatPanel:
                 ui.label("Army Assistant").style(
                     "font-size: 1.2rem; font-weight: bold;"
                 ).classes("translate-x-1")
-                ui.button("AI settings", on_click=lambda: self.settings_dialog.open()).props("flat dense")
+                ui.button("AI settings", on_click=self.open_settings).props("flat dense")
             with ui.scroll_area().classes("panel-content border chat-area") as self.scroll_area:
                 with ui.column().classes("w-full p-2"):
                     self.placeholder = ui.label("Chat messages will appear here.").classes("chat-placeholder")
@@ -47,18 +50,23 @@ class ChatPanel:
         # Let each page session choose which Ollama model the Servitor uses.
         with ui.dialog() as self.settings_dialog, ui.card().classes("min-w-[320px]"):
             ui.label("AI settings").classes("text-lg")
-            self.model_input = ui.input(label="Ollama model", value=servitor.MODEL).classes("w-full")
+            self.model_input = ui.select(list(servitor.MODEL_CHOICES), label="Ollama model",
+                                         value=self.model_settings.model).classes("w-full")
             with ui.row().classes("w-full justify-end"):
                 ui.button("Cancel", on_click=self.settings_dialog.close).props("flat")
                 ui.button("Save", on_click=self.save_settings)
 
+    def open_settings(self):
+        # Show the saved model, so a choice left unsaved with Cancel isn't shown as the current one.
+        self.model_input.set_value(self.model_settings.model)
+        self.settings_dialog.open()
+
     def save_settings(self):
         # Snapshot the chosen model for subsequent requests.
-        model = (self.model_input.value or "").strip()
-        if not model:
-            ui.notify("Enter an Ollama model name.", position="bottom", timeout=5000)
+        if not self.model_input.value:
+            ui.notify("Choose a model.", position="bottom", timeout=5000)
             return
-        self.model_settings = servitor.ModelSettings(model=model)
+        self.model_settings = servitor.ModelSettings(model=self.model_input.value)
         self.settings_dialog.close()
         ui.notify("AI settings saved for this session.", position="bottom", timeout=5000)
 
@@ -118,6 +126,9 @@ class ChatPanel:
             return
         self.add_message(message, sent=True)
         self.message_input.value = ""
+        if REVIEW_REQUEST.search(message):
+            await self.review_army(message)
+            return
         self.set_busy(True)
         self.cancel_event = threading.Event()
         improving = bool(self.army.units) and IMPROVE_REQUEST.search(message)
@@ -127,8 +138,9 @@ class ChatPanel:
                 result = await run.io_bound(servitor.improve_list, dict(self.army.units), self.army.points_limit,
                                             message, settings=self.model_settings, cancel=self.cancel_event)
             else:
+                # a request that names no points uses the battle size selected in the Army Workshop
                 result = await run.io_bound(servitor.build_list, message, settings=self.model_settings,
-                                            cancel=self.cancel_event)
+                                            cancel=self.cancel_event, default_points=self.army.points_limit)
         except servitor.ServitorCancelled:
             # nothing is loaded into the Workshop for a stopped request
             thinking.delete()
@@ -147,6 +159,69 @@ class ChatPanel:
             self.on_list_built(result.units, result.preferences["points_limit"])
             ui.notify("The list has been loaded into the Army Workshop.", position="bottom", timeout=5000)
         self.message_input.run_method("focus")
+
+    async def review_army(self, message):
+        # Judge the Workshop's army and offer the suggested changes behind an Apply button.
+        if not self.army.units:
+            self.add_message("There is no army in the Workshop to review yet. Add some units, or describe the army "
+                             "you want and I will build one.", sent=False)
+            return
+        reviewed_units = dict(self.army.units)
+        self.set_busy(True)
+        self.cancel_event = threading.Event()
+        thinking = self.add_message("Inspecting your army...", sent=False)
+        try:
+            review = await run.io_bound(servitor.review_list, reviewed_units, self.army.points_limit, message,
+                                        settings=self.model_settings, cancel=self.cancel_event)
+        except servitor.ServitorCancelled:
+            thinking.delete()
+            self.add_message("Stopped.", sent=False)
+            return
+        except servitor.ServitorError as error:
+            thinking.delete()
+            self.add_message(f"The Machine Spirit is silent: {error}", sent=False)
+            return
+        finally:
+            self.set_busy(False)
+        thinking.delete()
+        bubble = self.add_message(self.format_review(review), sent=False, markdown=True)
+        if review.has_changes:
+            with bubble:
+                apply_button = ui.button("Apply changes").props("unelevated dense").classes("mt-2")
+                set_button_red(apply_button)
+            apply_button.on_click(lambda: self.apply_review(review, reviewed_units, apply_button))
+        self.message_input.run_method("focus")
+
+    def apply_review(self, review, reviewed_units, button):
+        # Load the reviewed army with its changes, unless the player has edited the army since the review.
+        if self.army.units != reviewed_units or self.army.points_limit != review.points_limit:
+            ui.notify("The army has changed since this review; ask for a new review.", position="bottom", timeout=5000)
+            return
+        self.on_list_built(review.proposed_units, review.points_limit)
+        button.disable()
+        button.set_text("Applied")
+        ui.notify("The changes have been applied in the Army Workshop.", position="bottom", timeout=5000)
+
+    @staticmethod
+    def format_review(review):
+        # Show the judgment, then the suggested changes with point deltas checked by the rules validator.
+        lines = [f"**Rating: {review.rating}/10**", "", review.verdict]
+        if review.current_errors:
+            lines += ["", "**Rules problems in the current army:**", ""] + [f"- {e}" for e in review.current_errors]
+        if review.strengths:
+            lines += ["", "**Strengths**", ""] + [f"- {item}" for item in review.strengths]
+        if review.weaknesses:
+            lines += ["", "**Weaknesses**", ""] + [f"- {item}" for item in review.weaknesses]
+        if review.has_changes:
+            lines += ["", "**Suggested changes**", ""]
+            lines += [f"- {change.action.capitalize()} {change.count} x {change.name} ({change.points:+} pts): "
+                      f"{change.reason}" for change in review.changes]
+            lines += ["", f"After these changes: **{review.proposed_total}/{review.points_limit} points**, legal."]
+        elif review.changes_rejected:
+            lines += ["", "I could not find changes that keep the army legal, so I have not suggested any."]
+        else:
+            lines += ["", "No changes suggested."]
+        return "\n".join(lines)
 
     @staticmethod
     def format_result(result):

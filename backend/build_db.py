@@ -4,7 +4,7 @@ Run offline whenever the raw data changes (the Dockerfile also runs it during th
     cd backend && python build_db.py
 
 Tables:
-    units          one row per datasheet, used by the army builder (points, faction, keywords)
+    units          one row per datasheet, used by the army builder (points, faction, keywords, faction keywords)
     unit_limits    copies allowed per datasheet name for each battle size (core rules 25.03)
     chunks         text passages for the Servitor to retrieve (datasheets, detachments, rules)
     chunk_vectors  sqlite-vec index of chunk embeddings; chunk_id = chunks.id
@@ -32,6 +32,8 @@ CHUNK_OVERLAP = 30
 COST_BLOCK = re.compile(r"YOUR (?:UNIT|1ST[A-Z0-9 ]*UNITS?) COSTS?\s+(.*?)(?=YOUR |KEYWORDS:|$)")
 SIZE_COST = re.compile(r"(\d+) models? (\d+)")
 KEYWORDS = re.compile(r"KEYWORDS: (.*?) FACTION KEYWORDS:")
+# "FACTION KEYWORDS: BLOOD LEGIONS STRATAGEMS ..." the uppercase run up to the next section or sentence
+FACTION_KEYWORDS = re.compile(r"FACTION KEYWORDS: ([A-Z0-9 ;'-]+?)(?= STRATAGEMS\b| [A-Z][a-z]|$)")
 # a row of the Select Battle Size table: "STRIKE FORCE 2000 3 4 3" (name, points, DP, enhancements, unit limit)
 BATTLE_SIZE_ROW = re.compile(r"([A-Z][A-Z ]+?) (\d{3,4}) (\d+) (\d+) (\d+)")
 
@@ -43,6 +45,7 @@ CREATE TABLE units (
     points INTEGER NOT NULL,   -- cost of the smallest unit size
     sizes TEXT NOT NULL,       -- JSON: {{"5": 115, "10": 230}}
     keywords TEXT NOT NULL,    -- JSON list
+    faction_keywords TEXT NOT NULL,  -- JSON list, e.g. ["ADEPTUS ASTARTES", "DEATHWATCH"]; marks allied units
     source TEXT NOT NULL
 );
 CREATE TABLE chunks (
@@ -84,6 +87,14 @@ def parse_keywords(record):
     if "keywords" in record:
         return record["keywords"].get("keywords", [])
     match = KEYWORDS.search(record["text"])
+    return [word.strip() for word in match.group(1).split(";")] if match else []
+
+
+def parse_faction_keywords(record):
+    # same fallback as parse_keywords: older spider output only has them in the datasheet text
+    if "keywords" in record:
+        return record["keywords"].get("faction_keywords", [])
+    match = FACTION_KEYWORDS.search(record["text"])
     return [word.strip() for word in match.group(1).split(";")] if match else []
 
 
@@ -133,7 +144,8 @@ def read_raw():
                 unit_id = path.stem + "/" + record["source"].rstrip("/").rsplit("/", 1)[-1]
                 if sizes:
                     units.append((unit_id, record["name"], faction, min(sizes.values()), json.dumps(sizes),
-                                  json.dumps(parse_keywords(record)), record["source"]))
+                                  json.dumps(parse_keywords(record)), json.dumps(parse_faction_keywords(record)),
+                                  record["source"]))
                 else:
                     print(f"  no points found, not buildable: {record['name']} ({path.name})")
                     unit_id = None
@@ -175,7 +187,7 @@ def build():
     sqlite_vec.load(db)
     db.enable_load_extension(False)
     db.executescript(SCHEMA)
-    db.executemany("INSERT INTO units VALUES (?, ?, ?, ?, ?, ?, ?)", units)
+    db.executemany("INSERT INTO units VALUES (?, ?, ?, ?, ?, ?, ?, ?)", units)
     db.executemany("INSERT INTO unit_limits VALUES (?, ?, ?)", unit_limits)
     db.executemany("INSERT INTO chunks (kind, faction, name, unit_id, source, text) VALUES (?, ?, ?, ?, ?, ?)",
                    chunks)

@@ -1,3 +1,4 @@
+from collections import Counter
 from dataclasses import dataclass, field
 
 from backend import db
@@ -16,10 +17,53 @@ class Unit:
   faction: str
   points: int
   keywords: frozenset = frozenset()
+  faction_keywords: frozenset = frozenset()
 
 # all buildable units from data/army.db; points are the base cost of the smallest unit size
-CATALOG = {row["id"]: Unit(row["id"], row["name"], row["faction"], row["points"], frozenset(row["keywords"]))
+CATALOG = {row["id"]: Unit(row["id"], row["name"], row["faction"], row["points"], frozenset(row["keywords"]),
+                           frozenset(row["faction_keywords"]))
            for row in db.load_units()}
+
+# army list sections, in display order
+UNIT_CATEGORIES = ("Characters", "Battleline", "Dedicated Transports", "Other Datasheets", "Allied Units")
+
+
+def _home_faction_keywords():
+    # A faction's own faction keywords: the set most of its units share, plus its name
+    # (Black Templars: ADEPTUS ASTARTES, BLACK TEMPLARS; World Eaters: WORLD EATERS).
+    home = {}
+    for faction in {unit.faction for unit in CATALOG.values()}:
+        sets = Counter(unit.faction_keywords for unit in CATALOG.values() if unit.faction == faction)
+        home[faction] = set(sets.most_common(1)[0][0]) | {faction.upper()}
+    return home
+
+
+HOME_FACTION_KEYWORDS = _home_faction_keywords()
+
+
+def is_allied(unit):
+    """True for units from another faction that the army may include (Deathwatch, Blood Legions daemons)."""
+    return bool(unit.faction_keywords) and not unit.faction_keywords <= HOME_FACTION_KEYWORDS[unit.faction]
+
+
+def can_be_warlord(unit):
+    """The Warlord must be a CHARACTER with the army's faction keyword (core rules 25, Select Units), so allied
+    characters never qualify; the World Eaters and Black Templars rules also say this for their allies."""
+    return "CHARACTER" in unit.keywords and not is_allied(unit)
+
+
+def unit_category(unit):
+    """Army list section for a unit; allied units get their own section whatever their role."""
+    if is_allied(unit):
+        return "Allied Units"
+    if "CHARACTER" in unit.keywords:
+        return "Characters"
+    if "BATTLELINE" in unit.keywords:
+        return "Battleline"
+    if "DEDICATED TRANSPORT" in unit.keywords:
+        return "Dedicated Transports"
+    return "Other Datasheets"
+
 
 # copies allowed per datasheet name, by points limit (core rules 25.03 Select Battle Size)
 UNIT_LIMITS = db.load_unit_limits()
@@ -27,7 +71,7 @@ DOUBLED_LIMIT = {"BATTLELINE", "DEDICATED TRANSPORT"}
 
 @dataclass
 class Army:
-    points_limit: int = 2000
+    points_limit: int = 1000
     #unit id and number of copies
     units: dict[str, int] = field(default_factory=dict)
 

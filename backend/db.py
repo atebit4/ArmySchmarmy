@@ -27,7 +27,8 @@ def load_units():
     """Return every buildable unit as a dict, sorted by faction and name."""
     rows = connect().execute("SELECT * FROM units ORDER BY faction, name").fetchall()
     return [{**row, "sizes": {int(size): points for size, points in json.loads(row["sizes"]).items()},
-             "keywords": json.loads(row["keywords"])} for row in rows]
+             "keywords": json.loads(row["keywords"]), "faction_keywords": json.loads(row["faction_keywords"])}
+            for row in rows]
 
 
 def load_unit_limits():

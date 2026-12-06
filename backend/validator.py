@@ -10,11 +10,13 @@ Rules checked (core rules 25, Muster Armies):
     - copies per datasheet name within the battle size's unit limit (25.03)
     - total points within the battle size (25.03)
     - at least one CHARACTER unit to be the Warlord (Select Units)
+    - that CHARACTER has the army's faction keyword, so allied characters such as a Blood Legions Bloodthirster or a
+      Deathwatch Watch Master cannot be the Warlord (Select Units; World Eaters and Black Templars army rules)
 """
 
 from dataclasses import dataclass, field
 
-from backend.army import CATALOG, POINTS_FORMATS, Army
+from backend.army import CATALOG, POINTS_FORMATS, Army, can_be_warlord
 
 # a list that leaves more than this share of the points unspent is legal but gets a warning
 UNDERSPEND_WARNING = 0.10
@@ -74,6 +76,12 @@ def validate(units: dict[str, int], points_limit: int, faction: str | None = Non
         result.warnings.append(f"The army costs {result.total_points} of {points_limit} points; "
                                f"{points_limit - result.total_points} points are unspent.")
 
-    if known and not any("CHARACTER" in CATALOG[unit_id].keywords for unit_id in known):
+    characters = sorted({CATALOG[unit_id].name for unit_id in known if "CHARACTER" in CATALOG[unit_id].keywords})
+    if known and not characters:
         result.errors.append("The army has no CHARACTER unit to be its Warlord; add one.")
+    elif characters and not any(can_be_warlord(CATALOG[unit_id]) for unit_id in known):
+        army_faction = faction or CATALOG[next(iter(known))].faction
+        result.errors.append(f"No unit can be the Warlord: {', '.join(characters)} "
+                             f"{'is an allied unit' if len(characters) == 1 else 'are allied units'}, and the Warlord "
+                             f"must have the army's faction keyword; add a {army_faction} CHARACTER.")
     return result
