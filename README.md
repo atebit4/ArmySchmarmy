@@ -4,7 +4,6 @@ A Warhammer 40,000 army builder with an AI assistant, **the Servitor**. Build a 
 legality checks, or describe what you want ("1000 points of World Eaters, fast melee") and let the Servitor draft,
 fix or review a list for you. Course project for COSC 462/661 (Generative AI & LLMs).
 
-**Live demo:** _TBD_
 
 ## Features
 - Manual list building with live points totals and rules checks (points limit, unit limits, Warlord)
