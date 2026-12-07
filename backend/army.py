@@ -7,7 +7,6 @@ from backend import db
 POINTS_FORMATS = {
     1000: "Incursion",
     2000: "Strike Force",
-    3000: "Onslaught"
 }
 
 @dataclass(frozen=True)
@@ -102,8 +101,7 @@ class Army:
         if "EPIC HERO" in unit.keywords:
             return 1
         points_limit = points_limit or self.points_limit
-        # the rules list no 3000-point battle size, so Onslaught uses the largest size they do list
-        limit = UNIT_LIMITS.get(points_limit, UNIT_LIMITS[max(UNIT_LIMITS)])
+        limit = UNIT_LIMITS[points_limit]
         return limit * 2 if DOUBLED_LIMIT & unit.keywords else limit
 
     def copies_named(self, name):
