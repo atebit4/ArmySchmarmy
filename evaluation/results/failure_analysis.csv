@@ -1,0 +1,7 @@
+question,observed_failure,data_problem,chunking_problem,embedding_or_retrieval_problem,prompt_problem,generation_problem,evaluation_problem
+No RAG: Black Templars lascannons / terminators,"runaway output, no list",no,no,no retrieval,yes: whole roster in prompt,yes: repetition loop,no
+No RAG: World Eaters flying units,hallucinated FLY keyword on Predators and Rhino,no,no,no retrieval,yes: no datasheet text,yes,no
+No RAG: Black Templars deep strike,hallucinated Deep Strike from PHOBOS / SMOKE / JUMP PACK,partly: other chapters' keywords (RAVENWING) in Black Templars data,no,no retrieval,yes: no datasheet text,yes,yes: grounding 0.59 for a wrong answer
+RAG: World Eaters Khorne daemons,no Blood Legions daemons picked (relevance 0),no,no,partly: daemons ranked 6th-18th (MRR 0.20),yes: ALLIED label discourages picks,yes,no
+RAG: World Eaters daemon engines,BS 4+ and invulnerable save 4+ read as 'wounds on a 4+',no,yes: weapon tables flattened to bare numbers,no,no,yes: misreading,no
+RAG: Black Templars terminators,allied Deathwatch squad; grounding scored 0,yes: allied cap not modelled,no,no,no,no,yes: quoted phrase came from the request

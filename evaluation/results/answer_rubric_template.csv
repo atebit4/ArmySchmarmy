@@ -1,0 +1,13 @@
+scenario,condition,correctness,faithfulness,relevance,citation,notes
+1000 points of World Eaters built around daemon engines,No RAG,,,,,
+1000 points of World Eaters built around daemon engines,RAG,,,,,
+1000 points of World Eaters with Khorne daemons from the warp,No RAG,,,,,
+1000 points of World Eaters with Khorne daemons from the warp,RAG,,,,,
+2000 points of World Eaters with lots of flying units,No RAG,,,,,
+2000 points of World Eaters with lots of flying units,RAG,,,,,
+1000 points of Black Templars that deep strike onto the battlefield,No RAG,,,,,
+1000 points of Black Templars that deep strike onto the battlefield,RAG,,,,,
+1000 points of Black Templars with lascannons for anti-tank,No RAG,,,,,
+1000 points of Black Templars with lascannons for anti-tank,RAG,,,,,
+1000 points of Black Templars in heavy terminator armour,No RAG,,,,,
+1000 points of Black Templars in heavy terminator armour,RAG,,,,,

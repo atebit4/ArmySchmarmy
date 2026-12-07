@@ -1,0 +1,40 @@
+model,request,faction ok,points ok (LLM),points ok (with parser),owned found,owned expected,owned invented,failed,seconds,llm faction,llm points,llm owned
+qwen3:8b,1k points of World Eaters,True,False,True,0,0,0,False,0.5029711723327637,World Eaters,unspecified,
+qwen3:8b,2k points of Black Templars,True,False,True,0,0,0,False,0.4231226444244385,Black Templars,unspecified,
+qwen3:8b,1000 points of World Eaters melee,True,False,True,0,0,0,False,0.46807289123535156,World Eaters,unspecified,
+qwen3:8b,2000 points of Black Templars terminators,True,True,True,0,0,0,False,0.5140342712402344,Black Templars,2000,
+qwen3:8b,a 2000pt World Eaters army,True,False,True,0,0,0,False,0.46863293647766113,World Eaters,unspecified,
+qwen3:8b,Strike Force World Eaters,True,False,True,0,0,0,False,0.4931764602661133,World Eaters,unspecified,
+qwen3:8b,an Incursion list of Black Templars,True,False,True,0,0,0,False,0.48458218574523926,Black Templars,unspecified,
+qwen3:8b,make me a 1k army,False,False,True,0,0,0,False,0.4941999912261963,Black Templars,unspecified,
+qwen3:8b,World Eaters with lots of daemons,True,True,True,0,0,0,False,0.4639773368835449,World Eaters,unspecified,
+qwen3:8b,build a list,True,True,True,0,0,0,False,0.4659140110015869,unspecified,unspecified,
+qwen3:8b,a scary army of big daemons,False,True,True,0,0,0,False,0.4581165313720703,World Eaters,unspecified,
+qwen3:8b,"2k World Eaters, I own Angron and 10 Khorne Berzerkers",True,False,True,2,2,0,False,0.7072250843048096,World Eaters,unspecified,Angron; Khorne Berzerkers (10)
+qwen3:8b,"Black Templars 1000 points, I have a Land Raider and Sword Brethren",True,False,True,2,2,0,False,0.7233724594116211,Black Templars,unspecified,Land Raider; Sword Brethren
+qwen3:14b,1k points of World Eaters,True,True,True,0,0,0,False,16.79553198814392,World Eaters,1000,
+qwen3:14b,2k points of Black Templars,True,True,True,0,0,0,False,0.9063851833343506,Black Templars,2000,
+qwen3:14b,1000 points of World Eaters melee,True,True,True,0,0,0,False,0.8238012790679932,World Eaters,1000,
+qwen3:14b,2000 points of Black Templars terminators,True,True,True,0,0,5,False,1.8261127471923828,Black Templars,2000,Terminator Armor; Chaplain; Sergeant; Librarian; Sword Brother; Master of the Forge; Terminator Sergeant; Terminator Warrior
+qwen3:14b,a 2000pt World Eaters army,True,True,True,0,0,0,False,0.8896298408508301,World Eaters,2000,
+qwen3:14b,Strike Force World Eaters,True,False,True,0,0,0,False,0.849851131439209,World Eaters,unspecified,
+qwen3:14b,an Incursion list of Black Templars,True,False,True,0,0,0,False,0.8495035171508789,Black Templars,unspecified,
+qwen3:14b,make me a 1k army,False,True,True,0,0,0,False,0.8806219100952148,Black Templars,1000,
+qwen3:14b,World Eaters with lots of daemons,True,True,True,0,0,0,False,0.8735957145690918,World Eaters,unspecified,
+qwen3:14b,build a list,True,True,True,0,0,0,False,0.8196959495544434,unspecified,unspecified,
+qwen3:14b,a scary army of big daemons,False,True,True,0,0,0,False,0.9285013675689697,World Eaters,unspecified,big daemons
+qwen3:14b,"2k World Eaters, I own Angron and 10 Khorne Berzerkers",True,True,True,2,2,0,False,1.1454992294311523,World Eaters,2000,Angron; Khorne Berzerkers
+qwen3:14b,"Black Templars 1000 points, I have a Land Raider and Sword Brethren",True,True,True,2,2,0,False,1.0704841613769531,Black Templars,1000,Land Raider; Sword Brethren
+gemma3:12b,1k points of World Eaters,True,False,True,0,0,0,False,12.780189752578735,World Eaters,unspecified,
+gemma3:12b,2k points of Black Templars,True,False,True,0,0,0,False,0.728412389755249,Black Templars,unspecified,
+gemma3:12b,1000 points of World Eaters melee,True,False,True,0,0,0,False,0.7334926128387451,World Eaters,unspecified,
+gemma3:12b,2000 points of Black Templars terminators,True,False,True,0,0,0,False,0.8160684108734131,Black Templars,unspecified,terminators
+gemma3:12b,a 2000pt World Eaters army,True,False,True,0,0,0,False,0.9386825561523438,World Eaters,unspecified,
+gemma3:12b,Strike Force World Eaters,True,False,True,0,0,0,False,0.737788200378418,World Eaters,unspecified,
+gemma3:12b,an Incursion list of Black Templars,True,False,True,0,0,0,False,0.7367877960205078,Black Templars,unspecified,
+gemma3:12b,make me a 1k army,False,False,True,0,0,0,False,0.7542662620544434,Black Templars,unspecified,
+gemma3:12b,World Eaters with lots of daemons,True,True,True,0,0,0,False,0.7107577323913574,World Eaters,unspecified,
+gemma3:12b,build a list,True,True,True,0,0,0,False,0.6837732791900635,unspecified,unspecified,
+gemma3:12b,a scary army of big daemons,False,True,True,0,0,0,False,0.7033274173736572,World Eaters,unspecified,
+gemma3:12b,"2k World Eaters, I own Angron and 10 Khorne Berzerkers",True,False,True,2,2,0,False,0.9297575950622559,World Eaters,unspecified,Angron; 10 Khorne Berzerkers
+gemma3:12b,"Black Templars 1000 points, I have a Land Raider and Sword Brethren",True,False,True,2,2,0,False,0.8950245380401611,Black Templars,unspecified,Land Raider; Sword Brethren
