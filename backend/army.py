@@ -18,12 +18,12 @@ class Unit:
   keywords: frozenset = frozenset()
   faction_keywords: frozenset = frozenset()
 
-# all buildable units from data/army.db; points are the base cost of the smallest unit size
+#All buildable units from data/army.db
 CATALOG = {row["id"]: Unit(row["id"], row["name"], row["faction"], row["points"], frozenset(row["keywords"]),
                            frozenset(row["faction_keywords"]))
            for row in db.load_units()}
 
-# army list sections, in display order
+#Army list sections
 UNIT_CATEGORIES = ("Characters", "Battleline", "Dedicated Transports", "Other Datasheets", "Allied Units")
 
 
@@ -64,14 +64,14 @@ def unit_category(unit):
     return "Other Datasheets"
 
 
-# copies allowed per datasheet name, by points limit (core rules 25.03 Select Battle Size)
+#Copies allowed per datasheet name, by points limit
 UNIT_LIMITS = db.load_unit_limits()
 DOUBLED_LIMIT = {"BATTLELINE", "DEDICATED TRANSPORT"}
 
 @dataclass
 class Army:
     points_limit: int = 1000
-    #unit id and number of copies
+    #Unit id and number of copies
     units: dict[str, int] = field(default_factory=dict)
 
     def __post_init__(self):
@@ -105,7 +105,7 @@ class Army:
         return limit * 2 if DOUBLED_LIMIT & unit.keywords else limit
 
     def copies_named(self, name):
-        # the limit is per datasheet name, so entries that share a name (e.g. two Gladiator Valiants) share it
+        #Limit is per datasheet name, so entries that share a name (e.g. two Gladiator Valiants) share it
         return sum(count for unit_id, count in self.units.items() if CATALOG[unit_id].name == name)
 
     @property

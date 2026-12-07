@@ -16,8 +16,8 @@ def health():
     return {"status": "ok"}
 
 
-# images, icons, etc. dropped in backend/static/ are served at /static/...
+#images, icons, etc. dropped in backend/static/ are served at /static/...
 nicegui_app.add_static_files("/static", STATIC_DIR)
 
-# mount NiceGUI last so the /api routes above take priority
+#NiceGUI last, /api routes above take priority
 ui.run_with(app, title="ArmySchmarmy", show_welcome_message=False)

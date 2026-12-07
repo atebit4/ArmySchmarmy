@@ -14,7 +14,7 @@ DB_PATH = Path(__file__).with_name("data") / "army.db"
 def connect():
     if not DB_PATH.exists():
         raise FileNotFoundError(f"{DB_PATH} not found; run `python build_db.py` in backend/ first")
-    # one shared read-only connection; NiceGUI handlers and FastAPI sync routes run on different threads
+    #One shared read-only connection
     db = sqlite3.connect(f"file:{DB_PATH}?mode=ro", uri=True, check_same_thread=False)
     db.row_factory = sqlite3.Row
     db.enable_load_extension(True)
@@ -38,10 +38,10 @@ def load_unit_limits():
 
 @cache
 def embedding_model():
-    # imported lazily: loading torch takes seconds and only the Servitor needs it
+    #Loading torch
     from sentence_transformers import SentenceTransformer
     name = connect().execute("SELECT value FROM meta WHERE key = 'embedding_model'").fetchone()[0]
-    # local only: the model is downloaded by build_db.py (and the Dockerfile), so skip the Hub check on startup
+    #Local only: the model is downloaded by build_db.py (and the Dockerfile), skipping HuggingFace check on startup
     return SentenceTransformer(name, device="cpu", local_files_only=True)
 
 

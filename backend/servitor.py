@@ -1,71 +1,53 @@
-"""The Servitor: turns a player's description into a legal army list with an LLM served by Ollama.
-
-Pipeline (project proposal, section B):
-    1. extract   the LLM turns free text into structured preferences (faction, points, play style, owned models)
-    2. retrieve  sqlite-vec finds the datasheets closest to the play style; these become the only allowed units
-    3. draft     the LLM picks units as JSON, constrained by a schema whose unit ids are the retrieved candidates
-    4. validate  validator.validate() checks the draft against the muster rules
-    5. repair    errors go back to the LLM until the list is legal or MAX_ATTEMPTS is reached
-
-review_list() judges an existing army instead: facts computed in code (validator result, points per section,
-keyword counts) plus the army's datasheets go to the LLM, which returns a rating, strengths, weaknesses and
-suggested changes; the changes are applied to a copy and validated, with repair, before they are offered.
-
-Configuration (environment variables):
-    OLLAMA_HOST      Ollama server, default http://localhost:11434 (read by the ollama client itself)
-    SERVITOR_MODEL   model name, default qwen3:14b
-
-Try it from the repo root:
-    python -m backend.servitor "2000 points of World Eaters, I want to charge in fast with lots of melee"
-"""
-
 import threading
 import difflib
 import json
+import re
 import os
 import sys
 from dataclasses import asdict, dataclass, field
-from typing import Literal
+from typing import Annotated, Literal
 
 import ollama
-from pydantic import BaseModel, Field, create_model
+from pydantic import BaseModel, Field, StringConstraints, create_model
 
 from backend import db
 from backend.army import CATALOG, POINTS_FORMATS, UNIT_CATEGORIES, Army, can_be_warlord, is_allied, unit_category
 from backend.validator import validate
 
 MODEL = os.getenv("SERVITOR_MODEL", "qwen3:8b")
-# models offered in the chat's AI settings; each must be pulled with `ollama pull <name>`
-MODEL_CHOICES = tuple(dict.fromkeys(("qwen3:8b", "qwen3:14b", "gemma3:12b", MODEL)))  # keeps SERVITOR_MODEL listed
-MAX_ATTEMPTS = 4          # first draft plus up to three repairs
-CANDIDATE_UNITS = 20      # retrieved datasheets offered to the LLM
-MIN_CHARACTERS = 4        # make sure the candidates include enough Warlord options (non-allied CHARACTERs)
-SNIPPET_WORDS = 90        # datasheet text shown per candidate
-# num_predict caps a reply: a list or review is under ~1000 tokens, but a model can loop and keep adding JSON
-# entries forever (seen with qwen3:8b choosing from a whole roster)
-MAX_REPLY_TOKENS = 2048
-# Ollama's default context is too small for the candidate list
+#Models offered in the chat's AI settings
+MODEL_CHOICES = tuple(dict.fromkeys(("qwen3:8b", "qwen3:14b", "gemma3:12b", MODEL)))  #Keeps SERVITOR_MODEL listed
+MAX_ATTEMPTS = 4          #First draft plus up to three repairs
+CANDIDATE_UNITS = 20      #Retrieved datasheets offered to the LLM
+MIN_CHARACTERS = 4        #Make sure the candidates include enough Warlord options (non-allied CHARACTERs)
+SNIPPET_WORDS = 90        #Datasheet text shown per candidate
+MAX_REPLY_TOKENS = 2048   #Num_predict caps a reply, preventing model from adding JSON entries forever
 OPTIONS = {"temperature": 0, "num_ctx": 8192, "num_predict": MAX_REPLY_TOKENS}
 
 FACTIONS = sorted({unit.faction for unit in CATALOG.values()})
-DEFAULT_POINTS = 1000  # used when neither the request nor the caller gives a battle size
+DEFAULT_POINTS = 1000  #Used when neither the request nor the caller gives a battle size
 
 _client = ollama.Client(timeout=300)
 
 
 @dataclass(frozen=True)
 class ModelSettings:
-    # Keep each tab's choice of Ollama model separate.
+    #Keep each tab's choice of Ollama model separate.
     model: str = MODEL
 
 
 def _small_local_model(settings):
-    # Use a smaller workload for the CPU-friendly model selected on the laptop.
+    #Use a smaller workload for the CPU-friendly model selected on the laptop.
     return bool(settings and settings.model in {"qwen3:0.6b", "qwen3:1.7b"})
-
 
 class ServitorError(RuntimeError):
     """The LLM could not be reached or returned something unusable."""
+
+# Every list and string the LLM writes has a maximum size. Ollama enforces the schema while generating, so a model
+# that starts repeating itself (qwen3:14b invented an endless owned_models list for "make me a 1k army") has to
+# close the JSON instead of running into MAX_REPLY_TOKENS.
+def _text(max_chars):
+    return Annotated[str, StringConstraints(max_length=max_chars)]
 
 
 class Preferences(BaseModel):
@@ -73,10 +55,10 @@ class Preferences(BaseModel):
         description="Army faction the player asked for, or 'unspecified' if they did not name one")
     points_limit: Literal[tuple(POINTS_FORMATS) + ("unspecified",)] = Field(
         description="Battle size in points, or 'unspecified' if the player did not give one")
-    play_style: str = Field(description="How the player wants the army to play, keeping any unit types, "
+    play_style: _text(200) = Field(description="How the player wants the army to play, keeping any unit types, "
                                         "themes or tactics they mention (e.g. 'big daemon engines, melee')")
-    owned_models: list[str] = Field(description="Units the player says they own or want to include")
-
+    owned_models: list[_text(60)] = Field(max_length=8,
+                                          description="Units the player says they own or want to include")
 
 @dataclass
 class Pick:
@@ -99,9 +81,9 @@ class ServitorResult:
     errors: list[str]
     warnings: list[str]
     attempts: int
-    attempt_errors: list[list[str]] = field(default_factory=list)  # validator errors per draft, for evaluation
-    auto_fixed: bool = False  # True if no draft was legal and _auto_fix trimmed the last one
-    candidates: list[str] = field(default_factory=list)  # retrieved unit ids, kept for retrieval evaluation
+    attempt_errors: list[list[str]] = field(default_factory=list)  #Validator errors per draft, for evaluation
+    auto_fixed: bool = False  #True if no draft was legal and _auto_fix trimmed the last one
+    candidates: list[str] = field(default_factory=list)  #rRetrieved unit ids, kept for retrieval evaluation
 
     @property
     def units(self):
@@ -118,10 +100,8 @@ class ServitorResult:
     def to_json(self):
         return json.dumps(asdict(self), indent=2)
 
-
 class ServitorCancelled(Exception):
     """Player pressed stop."""
-
 
 def _chat(messages, schema, settings=None, cancel:threading.Event | None = None):
     """Send messages to the LLM and parse its reply into schema (a pydantic model)."""
@@ -152,6 +132,20 @@ def _chat(messages, schema, settings=None, cancel:threading.Event | None = None)
 
 # 1. extract
 
+# "1k", "2k pts", "1,000 points", "2000pts", "1.5k": a number followed by k or a points word
+_POINTS_IN_TEXT = re.compile(r"\b(\d{1,2}(?:\.\d+)?)\s*k\b|\b(\d{1,2},?\d{3})\s*-?\s*(?:pts?|points?)?\b", re.I)
+
+
+def points_from_request(request: str) -> int | None:
+    """Battle size the request names, read by code because the LLM often misses "1k" or "1000 points"."""
+    for kilo, plain in _POINTS_IN_TEXT.findall(request):
+        points = round(float(kilo) * 1000) if kilo else int(plain.replace(",", ""))
+        if points in POINTS_FORMATS:
+            return points
+    named = [points for points, name in POINTS_FORMATS.items() if name.lower() in request.lower()]
+    return named[0] if named else None
+
+
 def extract_preferences(request: str, settings=None, cancel=None) -> Preferences:
     return _chat([
         {"role": "system", "content":
@@ -176,6 +170,12 @@ def guess_faction(play_style: str) -> str:
 
 # 2. retrieve
 
+def _mentioned(name: str, request: str) -> bool:
+    """True if a word of the name (4+ letters, e.g. 'Berzerkers' in 'Khorne Berzerkers') appears in the request."""
+    words = re.findall(r"[a-z]{4,}", name.lower())
+    return any(word in request.lower() for word in words)
+
+
 def match_owned(names: list[str], faction: str) -> list[str]:
     """Map the player's free-text model names to catalog ids in their faction."""
     by_name = {}
@@ -188,7 +188,6 @@ def match_owned(names: list[str], faction: str) -> list[str]:
         if match:
             ids.append(by_name[match[0]])
     return ids
-
 
 def retrieve_candidates(query: str, faction: str, owned_ids: list[str], limit=CANDIDATE_UNITS) -> dict[str, dict]:
     """Return {unit_id: best matching datasheet chunk}, owned models first, then the datasheets closest to query."""
@@ -216,7 +215,6 @@ def retrieve_candidates(query: str, faction: str, owned_ids: list[str], limit=CA
             only_characters=True, limit=len(candidates) + MIN_CHARACTERS - characters)
     return candidates
 
-
 def _best_chunk(unit_id, query):
     """The datasheet chunk of unit_id closest to query (owned units may not be in the top search hits)."""
     rows = db.connect().execute("SELECT * FROM chunks WHERE unit_id = ? AND kind = 'datasheet'", (unit_id,)).fetchall()
@@ -230,16 +228,15 @@ def _best_chunk(unit_id, query):
 def retrieve_detachments(play_style: str, faction: str, limit=3):
     return db.search(play_style, faction=faction, kinds=["detachment"], limit=limit)
 
-
 # 3. draft, 4. validate, 5. repair
 
 def _draft_schema(candidate_ids):
     entry = create_model("Entry",
                          unit_id=(Literal[tuple(candidate_ids)], ...),
                          count=(int, Field(ge=1, le=6, description="copies of this unit")),
-                         reason=(str, Field(description="why this unit fits the request, citing its datasheet")))
-    return create_model("Draft", units=(list[entry], ...),
-                        summary=(str, Field(description="two or three sentences on how the army plays; "
+                         reason=(_text(500), Field(description="why this unit fits the request, citing its datasheet")))
+    return create_model("Draft", units=(list[entry], Field(max_length=25)),
+                        summary=(_text(800), Field(description="two or three sentences on how the army plays; "
                                                          "do not state point totals")))
 
 
@@ -254,7 +251,6 @@ def _candidate_block(candidates, points_limit, snippet_words=SNIPPET_WORDS):
         lines.append(f"- id: {unit_id} | {unit.name} | {unit.points} pts each | max {army.unit_limit(unit)} "
                      f"copies | keywords: {keywords}{allied}\n  datasheet: {snippet}")
     return "\n".join(lines)
-
 
 def _system_prompt(faction, points_limit, candidates, detachments, snippet_words=SNIPPET_WORDS):
     detachment_text = "\n".join(f"- {chunk['name']}: {' '.join(chunk['text'].split()[:80])}"
@@ -271,7 +267,6 @@ def _system_prompt(faction, points_limit, candidates, detachments, snippet_words
         f"CANDIDATES:\n{_candidate_block(candidates, points_limit, snippet_words)}\n\n"
         f"DETACHMENTS that may suit the request:\n{detachment_text}"
     )
-
 
 def _draft_loop(messages, schema, points_limit, faction, candidate_ids, settings=None, cancel=None):
     """Draft, validate and repair (or fill unspent points) until the list is legal and near the points limit.
@@ -372,6 +367,7 @@ def _result(request, preferences, draft, units, validation, history, auto_fixed,
                           list(candidates))
 
 
+
 def build_list(request: str, use_rag: bool = True, settings=None, cancel=None,
                default_points: int = DEFAULT_POINTS) -> ServitorResult:
     """Build an army from a free-text request. use_rag=False is the evaluation baseline: the LLM sees the whole
@@ -380,15 +376,17 @@ def build_list(request: str, use_rag: bool = True, settings=None, cancel=None,
     if default_points not in POINTS_FORMATS:
         raise ValueError(f"default_points must be one of {sorted(POINTS_FORMATS)}, not {default_points}.")
     preferences = extract_preferences(request, settings, cancel)
-    if preferences.points_limit not in POINTS_FORMATS:
-        # the LLM misses size names ("Strike Force"), so look for them before falling back to the caller's default
-        named = [points for points, name in POINTS_FORMATS.items() if name.lower() in request.lower()]
-        preferences = preferences.model_copy(update={"points_limit": named[0] if named else default_points})
+    # points named in the request win over the LLM's reading of them, which wins over the selected battle size
+    points = points_from_request(request)
+    if points is None:
+        points = preferences.points_limit if preferences.points_limit in POINTS_FORMATS else default_points
+    preferences = preferences.model_copy(update={"points_limit": points})
     faction = (preferences.faction if preferences.faction in FACTIONS
                else guess_faction(f"{preferences.play_style}. {request}"))
-    owned_ids = match_owned(preferences.owned_models, faction)
+    # the LLM sometimes invents owned models for vague requests, so keep only names the request actually mentions
+    owned_ids = match_owned([name for name in preferences.owned_models if _mentioned(name, request)], faction)
     if use_rag:
-        # the extracted play style can drop details ("big daemons"), so search with the request as well
+        #Stracted play style can drop details ("big daemons"), so search with the request as well
         query = f"{preferences.play_style}. {request}"
         candidates = retrieve_candidates(query, faction, owned_ids, limit=10 if _small_local_model(settings) else CANDIDATE_UNITS)
         detachments = retrieve_detachments(query, faction)
@@ -409,6 +407,7 @@ def build_list(request: str, use_rag: bool = True, settings=None, cancel=None,
     return _result(request, prefs, draft, units, validation, history, auto_fixed, candidates)
 
 
+
 def improve_list(units: dict[str, int], points_limit: int, request: str = "", settings=None,
                  cancel=None) -> ServitorResult:
     """Fix or improve an existing list (also used to evaluate error correction on deliberately illegal lists)."""
@@ -417,8 +416,9 @@ def improve_list(units: dict[str, int], points_limit: int, request: str = "", se
         raise ServitorError("The list has no known units to work from.")
     faction = CATALOG[known[0]].faction
     play_style = request or " ".join(CATALOG[unit_id].name for unit_id in known)
-    preferences = Preferences(faction=faction, points_limit=points_limit, play_style=play_style,
-                              owned_models=[CATALOG[unit_id].name for unit_id in known])
+    # built by code from the current army, so the size limits meant for LLM output don't apply
+    preferences = Preferences.model_construct(faction=faction, points_limit=points_limit, play_style=play_style,
+                                              owned_models=[CATALOG[unit_id].name for unit_id in known])
     candidates = retrieve_candidates(play_style, faction, [unit_id for unit_id in known
                                                             if CATALOG[unit_id].faction == faction],
                                      limit=10 if _small_local_model(settings) else CANDIDATE_UNITS)
@@ -437,20 +437,19 @@ def improve_list(units: dict[str, int], points_limit: int, request: str = "", se
         messages, _draft_schema(list(candidates)), points_limit, faction, list(candidates), settings, cancel)
     return _result(request, preferences.model_dump(), draft, merged, validation, history, auto_fixed, candidates)
 
+#Review an existing army
 
-# review an existing army
-
-REVIEW_CANDIDATES = 12    # units outside the army offered as additions or swaps
+REVIEW_CANDIDATES = 12    #Units outside the army offered as additions or swaps
 REVIEW_KEYWORDS = ("CHARACTER", "INFANTRY", "VEHICLE", "MONSTER", "MOUNTED", "FLY", "TRANSPORT", "DAEMON")
 
 
 @dataclass
 class Change:
-    action: str  # "add" or "remove"
+    action: str  #"Add" or "remove"
     unit_id: str
     name: str
     count: int
-    points: int  # points added (positive) or removed (negative)
+    points: int  #Points added (positive) or removed (negative)
     reason: str
 
 
@@ -466,11 +465,11 @@ class ReviewResult:
     changes: list[Change]
     current_total: int
     current_errors: list[str]
-    proposed_units: dict[str, int] | None  # the army after the changes; None if they could not be made legal
+    proposed_units: dict[str, int] | None  #The army after the changes; None if they could not be made legal
     proposed_total: int
     attempts: int
-    attempt_errors: list[list[str]] = field(default_factory=list)  # validator errors per draft of the changes
-    changes_rejected: bool = False  # the LLM suggested changes but none of its drafts made a legal army
+    attempt_errors: list[list[str]] = field(default_factory=list)  #Validator errors per draft of the changes
+    changes_rejected: bool = False  #LLM suggested changes but none of its drafts made a legal army
 
     @property
     def has_changes(self):
@@ -482,14 +481,14 @@ def _review_schema(candidate_ids):
                           action=(Literal["add", "remove"], ...),
                           unit_id=(Literal[tuple(candidate_ids)], ...),
                           count=(int, Field(ge=1, le=3, description="copies to add or remove")),
-                          reason=(str, Field(description="why, citing the unit's datasheet or the army facts")))
+                          reason=(_text(400), Field(description="why, citing the unit's datasheet or the army facts")))
     return create_model(
         "Review",
         rating=(int, Field(ge=1, le=10, description="how good the current army is for the player's goal, 1-10")),
-        verdict=(str, Field(description="two or three sentences judging the army; do not state point totals")),
-        strengths=(list[str], Field(description="up to 4 strengths, each grounded in a datasheet or fact")),
-        weaknesses=(list[str], Field(description="up to 4 weaknesses or gaps, each grounded in a datasheet or fact")),
-        changes=(list[change], Field(description="up to 4 changes that would most improve the army; "
+        verdict=(_text(800), Field(description="two or three sentences judging the army; do not state point totals")),
+        strengths=(list[_text(400)], Field(max_length=4, description="up to 4 strengths, each grounded in a datasheet or fact")),
+        weaknesses=(list[_text(400)], Field(max_length=4, description="up to 4 weaknesses or gaps, each grounded in a datasheet or fact")),
+        changes=(list[change], Field(max_length=4, description="up to 4 changes that would most improve the army; "
                                                  "empty if it is already strong")))
 
 
@@ -534,7 +533,7 @@ def review_list(units: dict[str, int], points_limit: int, request: str = "", set
     faction = CATALOG[next(iter(known))].faction
     validation = validate(known, points_limit, faction)
     query = request or "strengths and weaknesses of " + ", ".join(CATALOG[unit_id].name for unit_id in known)
-    # the army's own units come first (with their most relevant datasheet text), then possible additions
+    #Army's own units come first (with their most relevant datasheet text), then possible additions
     candidates = retrieve_candidates(query, faction, list(known),
                                      limit=6 if _small_local_model(settings) else REVIEW_CANDIDATES)
     snippet_words = 45 if _small_local_model(settings) else SNIPPET_WORDS
@@ -561,7 +560,7 @@ def review_list(units: dict[str, int], points_limit: int, request: str = "", set
         if cancel and cancel.is_set():
             raise ServitorCancelled
         review = _chat(messages, schema, settings, cancel)
-        # a "remove" of a unit that isn't in the army changes nothing, so don't show it to the player
+        #A "remove" of a unit that isn't in the army changes nothing, so don't show it to the player
         review.changes = [change for change in review.changes if change.action == "add" or change.unit_id in known]
         proposed = _apply_changes(known, review.changes)
         result = validate(proposed, points_limit, faction)

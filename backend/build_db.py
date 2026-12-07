@@ -25,16 +25,16 @@ RAW_DIR = DATA_DIR / "raw"
 DB_PATH = DATA_DIR / "army.db"
 MODEL_NAME = "sentence-transformers/all-MiniLM-L6-v2"
 EMBEDDING_DIM = 384
-CHUNK_WORDS = 180  # MiniLM truncates at 256 word pieces, roughly 190 words
+CHUNK_WORDS = 180  #MiniLM truncates at 256 word pieces, roughly 190 words
 CHUNK_OVERLAP = 30
 
-# "YOUR UNIT COSTS 5 models 115 10 models 230": first tier only, smallest size first
+#"YOUR UNIT COSTS 5 models 115 10 models 230": first tier only, smallest size first
 COST_BLOCK = re.compile(r"YOUR (?:UNIT|1ST[A-Z0-9 ]*UNITS?) COSTS?\s+(.*?)(?=YOUR |KEYWORDS:|$)")
 SIZE_COST = re.compile(r"(\d+) models? (\d+)")
 KEYWORDS = re.compile(r"KEYWORDS: (.*?) FACTION KEYWORDS:")
-# "FACTION KEYWORDS: BLOOD LEGIONS STRATAGEMS ..." the uppercase run up to the next section or sentence
+#"FACTION KEYWORDS: BLOOD LEGIONS STRATAGEMS ..." the uppercase run up to the next section or sentence
 FACTION_KEYWORDS = re.compile(r"FACTION KEYWORDS: ([A-Z0-9 ;'-]+?)(?= STRATAGEMS\b| [A-Z][a-z]|$)")
-# a row of the Select Battle Size table: "STRIKE FORCE 2000 3 4 3" (name, points, DP, enhancements, unit limit)
+#A row of the Select Battle Size table: "STRIKE FORCE 2000 3 4 3" (name, points, DP, enhancements, unit limit)
 BATTLE_SIZE_ROW = re.compile(r"([A-Z][A-Z ]+?) (\d{3,4}) (\d+) (\d+) (\d+)")
 
 SCHEMA = f"""
@@ -74,7 +74,7 @@ CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 def parse_points(text):
     """Return {model count: points} for the first cost tier, or None."""
-    # the scraped text repeats headings ("YOUR UNIT COSTS YOUR UNIT COSTS ..."), so skip empty ones
+    #Skip headings
     for block in COST_BLOCK.finditer(text):
         sizes = {int(models): int(points) for models, points in SIZE_COST.findall(block.group(1))}
         if sizes:
@@ -83,7 +83,7 @@ def parse_points(text):
 
 
 def parse_keywords(record):
-    # older spider output has no "keywords" field, so fall back to the datasheet text
+    #Fall back to the datasheet text
     if "keywords" in record:
         return record["keywords"].get("keywords", [])
     match = KEYWORDS.search(record["text"])
@@ -91,7 +91,7 @@ def parse_keywords(record):
 
 
 def parse_faction_keywords(record):
-    # same fallback as parse_keywords: older spider output only has them in the datasheet text
+    #Fallback for factions in datasheet text
     if "keywords" in record:
         return record["keywords"].get("faction_keywords", [])
     match = FACTION_KEYWORDS.search(record["text"])
@@ -125,14 +125,14 @@ def read_raw():
 
     def add_chunks(kind, faction, name, source, text, unit_id=None):
         for part in split_words(text):
-            if part in seen_text:  # tooltips repeat the core rules on every faction page
+            if part in seen_text:  #Tooltips repeat the core rules on every faction page
                 continue
             seen_text.add(part)
             chunks.append((kind, faction, name, unit_id, source, part))
 
     for path in sorted(RAW_DIR.glob("*.json")):
         for record in json.loads(path.read_text()):
-            if "heading" in record:  # core rules file
+            if "heading" in record:  #Core rules file
                 if record["heading"].startswith("Select Battle Size"):
                     unit_limits = parse_unit_limits(record["text"])
                 add_chunks("rule", None, record["heading"], record["source"], record["text"])
@@ -176,7 +176,7 @@ def build():
 
     print(f"Embedding with {MODEL_NAME}")
     model = SentenceTransformer(MODEL_NAME, device="cpu")
-    # prefix each passage with its name so short chunks still say what they are about
+    #Prefix each passage with its name so short chunks still say what they are about
     embeddings = model.encode([f"{name}: {text}" for _, _, name, _, _, text in chunks],
                               batch_size=64, normalize_embeddings=True, show_progress_bar=True)
 
@@ -192,7 +192,7 @@ def build():
     db.executemany("INSERT INTO chunks (kind, faction, name, unit_id, source, text) VALUES (?, ?, ?, ?, ?, ?)",
                    chunks)
     db.executemany("INSERT INTO chunk_vectors (chunk_id, embedding, faction, kind) VALUES (?, ?, ?, ?)",
-                   # vec0 filter columns can't hold NULL, so core rules get '' as their faction
+                   #vec0 filter columns can't hold NULL, so core rules get '' as their faction
                    [(chunk_id, sqlite_vec.serialize_float32(vector), chunk[1] or "", chunk[0])
                     for chunk_id, (chunk, vector) in enumerate(zip(chunks, embeddings), start=1)])
     db.executemany("INSERT INTO meta VALUES (?, ?)", [
@@ -202,7 +202,7 @@ def build():
     db.commit()
     db.execute("VACUUM")
     db.close()
-    tmp_path.replace(DB_PATH)  # swap in only after a complete build
+    tmp_path.replace(DB_PATH)  #Swap in only after a complete build
     print(f"Wrote {DB_PATH} ({DB_PATH.stat().st_size / 1e6:.1f} MB)")
 
 
